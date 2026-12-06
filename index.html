@@ -80,6 +80,8 @@ button{font-family:inherit}
   padding:calc(env(safe-area-inset-top) + 16px) calc(env(safe-area-inset-right) + 20px) calc(env(safe-area-inset-bottom) + 16px) calc(env(safe-area-inset-left) + 20px);
   background:radial-gradient(ellipse at 50% 60%,rgba(20,12,48,.15),rgba(14,8,34,.74));transition:opacity .35s ease,visibility .35s}
 .ov.hide{opacity:0;visibility:hidden;pointer-events:none}
+#start{background:linear-gradient(90deg,rgba(14,8,34,.62),rgba(14,8,34,.18) 58%,rgba(14,8,34,.05))}
+@media (orientation:portrait) and (max-width:700px){#start{background:linear-gradient(0deg,rgba(14,8,34,.72),rgba(14,8,34,.2) 60%,rgba(14,8,34,.05))}}
 .panel{transition:transform .55s cubic-bezier(.2,1.5,.4,1),opacity .3s}
 .ov.hide .panel{transform:scale(.86) translateY(24px)}
 
@@ -556,31 +558,61 @@ function drawPool(P, dt, sys, aMul) {
 }
 
 // ================= Sky, mountains, street =================
-const sky = new THREE.Mesh(new THREE.SphereGeometry(300, 32, 16), new THREE.ShaderMaterial({
+// Lat-long (equirectangular) skybox: a real Lebanese dusk panorama around the whole world.
+// The dome follows the camera (infinitely far away), yaws slowly as you travel, and fades in over
+// a procedural dusk sky once the photo has loaded.
+const SKY = { yaw: 0, fade: 0, hor: null, loaded: false };
+const sky = new THREE.Mesh(new THREE.SphereGeometry(300, 64, 32), new THREE.ShaderMaterial({
   side: THREE.BackSide, depthWrite: false, fog: false,
-  uniforms: { time: U_TIME, cut: { value: 0 }, map: { value: null }, hasMap: { value: 0 } },
-  vertexShader: 'varying vec3 vD; void main(){ vD=normalize(position); gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
-  fragmentShader: `uniform float time; uniform float cut; uniform sampler2D map; uniform float hasMap; varying vec3 vD;
+  uniforms: { time: U_TIME, cut: { value: 0 }, map: { value: null }, fade: { value: 0 }, yaw: { value: 0 }, pitch: { value: -0.19 } },
+  vertexShader: 'varying vec3 vD; void main(){ vD=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
+  fragmentShader: `uniform float time; uniform float cut; uniform sampler2D map; uniform float fade; uniform float yaw; uniform float pitch; varying vec3 vD;
   void main(){ vec3 d=normalize(vD); float h=d.y;
-    if(hasMap>.5){ float u=atan(d.x,-d.z)/6.2831853+.58; float v=clamp(asin(clamp(h,-1.,1.))/3.14159265+.479-.04,.002,.998);
-      vec3 p=texture2D(map,vec2(u,v)).rgb; gl_FragColor=vec4(p*(1.-cut*.45),1.); return; }
-    vec3 top=vec3(.10,.07,.30), mid=vec3(.42,.21,.48), hor=vec3(.98,.58,.38);
-    vec3 c=mix(hor,mid,smoothstep(-.02,.22,h)); c=mix(c,top,smoothstep(.22,.62,h)); c=mix(c,hor*.75,smoothstep(0.,-.25,h));
-    vec3 sd=normalize(vec3(-.32,.11,-1.)); float s=max(dot(d,sd),0.);
-    c+=vec3(1.,.72,.4)*pow(s,7.)*.55+vec3(1.,.85,.6)*pow(s,90.)*.6+vec3(1.,.95,.8)*smoothstep(.9993,.9996,s);
-    float cl=smoothstep(.05,.0,abs(h-.1-.03*sin(d.x*6.+1.)))*smoothstep(.3,.9,sin(d.x*11.+sin(d.x*3.)*2.)*.5+.5);
-    c=mix(c,vec3(1.,.66,.62),cl*.35);
-    if(h>.12){ vec2 g=floor(d.xz/(h+.35)*240.); float r=fract(sin(dot(g,vec2(12.9898,78.233)))*43758.5453);
-      c+=vec3(step(.9965,r)*smoothstep(.12,.5,h)*(.55+.45*sin(time*2.+r*80.))); }
-    gl_FragColor=vec4(c*(1.-cut*.35),1.); }`
+    vec3 top=vec3(.10,.09,.32), mid=vec3(.42,.27,.52), hor=vec3(.98,.58,.38);
+    vec3 c=mix(hor,mid,smoothstep(-.02,.22,h)); c=mix(c,top,smoothstep(.22,.62,h)); c=mix(c,hor*.6,smoothstep(0.,-.25,h));
+    if(fade>0.){
+      float cp=cos(pitch), sp=sin(pitch); vec3 q=vec3(d.x, d.y*cp-d.z*sp, d.y*sp+d.z*cp);
+      float cy=cos(yaw), sy=sin(yaw); q=vec3(q.x*cy-q.z*sy, q.y, q.x*sy+q.z*cy);
+      vec2 uv=vec2(atan(q.x,-q.z)/6.2831853+.58, clamp(asin(clamp(q.y,-1.,1.))/3.14159265+.5,.002,.998));
+      vec3 p=texture2D(map,uv).rgb;
+      float l=dot(p,vec3(.299,.587,.114)); p=mix(vec3(l),p,1.08);              // a touch more colour
+      float z=smoothstep(.02,.55,q.y); p=mix(p,p*vec3(.9,.95,1.1),z);            // deeper blue zenith
+      p+=vec3(1.,.6,.35)*.08*exp(-abs(q.y-.01)*40.);                              // warm glow on the horizon line
+      if(q.y>.15){ vec2 g=floor(q.xz/(q.y+.35)*260.); float r=fract(sin(dot(g,vec2(12.9898,78.233)))*43758.5453);
+        p+=vec3(step(.9972,r)*smoothstep(.15,.6,q.y)*(.5+.5*sin(time*2.+r*80.)))*.7; }   // first stars
+      c=mix(c,p,fade);
+    }
+    gl_FragColor=vec4(c*(1.-cut*.45),1.); }`
 }));
 sky.renderOrder = -10; scene.add(sky);
-// Real Lebanese dusk panorama (equirectangular) mapped onto the sky dome
 new THREE.TextureLoader().load('assets/sky.jpg', (t) => {
   t.wrapS = THREE.RepeatWrapping; t.wrapT = THREE.ClampToEdgeWrapping;
-  t.generateMipmaps = false; t.minFilter = THREE.LinearFilter; t.magFilter = THREE.LinearFilter;
-  sky.material.uniforms.map.value = t; sky.material.uniforms.hasMap.value = 1;
+  t.generateMipmaps = false; t.minFilter = THREE.LinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = ANISO;
+  sky.material.uniforms.map.value = t; SKY.loaded = true;
+  try { // sample the horizon band so fog and ambient light match whichever way the sky is facing
+    const c = document.createElement('canvas'); c.width = 256; c.height = 128;
+    const g = c.getContext('2d'); g.drawImage(t.image, 0, 0, 256, 128);
+    const d = g.getImageData(0, 56, 256, 14).data; SKY.hor = [];
+    for (let x = 0; x < 256; x++) { let r = 0, gg = 0, b = 0; for (let y = 0; y < 14; y++) { const i = (y * 256 + x) * 4; r += d[i]; gg += d[i + 1]; b += d[i + 2]; } SKY.hor.push([r / 3570, gg / 3570, b / 3570]); }
+  } catch (e) { SKY.hor = null; }
 });
+const FOG_BASE = new THREE.Color(0x6f6a8e), HEMI_BASE = new THREE.Color(0xe6d6e6), _hc = new THREE.Color();
+function updateSky(dt) {
+  if (SKY.loaded && SKY.fade < 1) SKY.fade = Math.min(1, SKY.fade + dt / 1.2);
+  sky.material.uniforms.fade.value = easeInOut(SKY.fade);
+  // slow-in/slow-out yaw: drifts on the menu, follows distance while running, eases to a stop when caught
+  const target = !S.started ? 0.06 : S.over ? 0.004 : (S.spd || 0) * 0.0016;
+  SKY.yawV = damp(SKY.yawV || 0, target, 1.5, dt); SKY.yaw += SKY.yawV * dt;
+  sky.material.uniforms.yaw.value = SKY.yaw;
+  if (SKY.hor) {
+    let u = (SKY.yaw / (Math.PI * 2) + 0.58) % 1; if (u < 0) u += 1;
+    const h = SKY.hor[Math.floor(u * 256) % 256];
+    _hc.setRGB(h[0], h[1], h[2]).lerp(FOG_BASE, 0.45);
+    scene.fog.color.lerp(_hc, 1 - Math.exp(-2 * dt));
+    _hc.setRGB(h[0], h[1], h[2]).lerp(HEMI_BASE, 0.7);
+    hemi.color.lerp(_hc, 1 - Math.exp(-2 * dt));
+  }
+}
 
 const RIDGES = [];
 function makeRidge(P, amp, base, z, color, seed, nLights) {
@@ -1002,7 +1034,7 @@ function resetGame() {
   setPowerVisuals(true);
   cutEl.classList.remove('show');
   while (gen.x < S.x + 150) genChunk();
-  CAM.init = false;
+  if (!S.started && !CAM.init) CAM.init = false;
   updateHUD(true);
 }
 function score() { return Math.floor(Math.max(0, S.x)) + S.bonus; }
@@ -1376,7 +1408,7 @@ function updateOver(dt, out) {
     flash.style.transition = 'none'; flash.style.background = '#fff'; flash.style.opacity = 0.85;
     requestAnimationFrame(() => { flash.style.transition = 'opacity .5s ease-out'; flash.style.opacity = 0; });
     S.trauma = 0.85; sfx.cut(); burst(bx, by, 40, 0x9fe4ff, 9);
-    if (navigator.vibrate) try { navigator.vibrate(120); } catch (e) { /* ignore */ }
+    if (navigator.vibrate && navigator.userActivation && navigator.userActivation.hasBeenActive) try { navigator.vibrate(120); } catch (e) { /* ignore */ }
   }
   plasma.uniforms.power.value = pw; ballLight.intensity = 1.6 * pw; ball.scale.setScalar(bs);
   alfMat.uniforms.dark.value = t > 0.52 ? 0.25 : 0;
@@ -1496,19 +1528,21 @@ function updateCamera(dt, rx, ry) {
   const tanHalf = Math.tan(THREE.MathUtils.degToRad(baseFov / 2));
   const z0 = Math.max(19, 11 / (tanHalf * camera.aspect)), halfW = tanHalf * z0 * camera.aspect;
   let offT = halfW * 0.38, tz = z0, ty = Math.max(5, ry + 1.5);
-  if (!S.started) offT += Math.sin(clock * 0.25) * 1.2;
+  let lookT = -0.9;
+  if (!S.started) { offT += Math.sin(clock * 0.25) * 1.2; ty += 2.5; lookT = 3.2; }
   if (S.over) {
     const k = easeInOut(Math.min(1, S.overT / 0.9));
     tz = lerp(z0, z0 * 0.6, k); offT = lerp(offT, (A.x - rx) / 2 + 0.6, k); ty = lerp(ty, (A.y + ry) / 2 + 0.6, k);
   }
-  if (!CAM.init) { CAM.off = offT; CAM.y = ty; CAM.z = tz; CAM.init = true; }
+  if (!CAM.init) { CAM.off = offT; CAM.y = ty; CAM.z = tz; CAM.look = lookT; CAM.init = true; }
+  CAM.look = damp(CAM.look, lookT, 2.2, dt);
   CAM.off = damp(CAM.off, offT, 3, dt); CAM.y = damp(CAM.y, ty, 3.5, dt); CAM.z = damp(CAM.z, tz, 3, dt);
   S.trauma = Math.max(0, S.trauma - dt * 1.5);
   const sh = S.trauma * S.trauma, t = clock;
   const ox = sh * 0.9 * (Math.sin(t * 37) + 0.5 * Math.sin(t * 61.3)), oy = sh * 0.9 * (Math.sin(t * 43.7) + 0.5 * Math.sin(t * 29.1));
   const cx = rx + CAM.off;
   camera.position.set(cx + ox, CAM.y + 1.0 + oy, CAM.z);
-  camera.lookAt(cx + ox * 0.5, CAM.y - 0.9, 0);
+  camera.lookAt(cx + ox * 0.5, CAM.y + CAM.look, 0);
   camera.rotateZ(sh * 0.035 * Math.sin(t * 27));
   sky.position.copy(camera.position);
   street.position.x = cx;
@@ -1552,6 +1586,7 @@ function frame(dt) {
     if (S.hitStop > 0) S.hitStop -= dt; else { S.t += dt; updateOver(dt, _out); }
     rx = S.x; ry = S.y;
   } else { S.t += dt; }
+  updateSky(dt);
   S.dispScore = damp(S.dispScore, score(), 10, dt);
   updateAlfonse(dt, rx, ry);
   let bx = rx, by = ry;
