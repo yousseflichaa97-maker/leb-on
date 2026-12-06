@@ -291,6 +291,8 @@ const sfx = {
   zap: () => { tone(700, 1300, 0.12, 'sawtooth', 0.06); tone(520, 880, 0.18, 'sine', 0.1); noise(0.12, 0.06, 4000, 'highpass'); },
   fuel: () => { tone(330, 660, 0.12, 'triangle', 0.14); tone(495, 990, 0.16, 'triangle', 0.12, 0.08); tone(660, 1320, 0.22, 'sine', 0.1, 0.16); },
   rail: () => noise(0.06, 0.03, 2600, 'bandpass', 3),
+  house: () => { [0, 4, 7, 12].forEach((n, i) => tone(523 * Math.pow(1.0595, n), 1046 * Math.pow(1.0595, n), 0.32, 'sine', 0.07, i * 0.07)); noise(0.2, 0.04, 5000, 'highpass'); },
+  ropeLit: () => { tone(660, 1320, 0.25, 'triangle', 0.08); tone(990, 1980, 0.3, 'sine', 0.06, 0.08); },
   hit: () => { noise(0.35, 0.45, 900, 'lowpass', 0.8); tone(190, 45, 0.42, 'square', 0.12); },
   whoosh: () => noise(0.35, 0.12, 700, 'bandpass', 0.6),
   cut: () => { tone(880, 40, 1.1, 'sawtooth', 0.12); noise(0.5, 0.3, 200, 'lowpass', 0.7); tone(60, 30, 0.6, 'sine', 0.3); },
@@ -488,6 +490,7 @@ const M = {
   ringDark: std(0x2a1d1d, { metalness: 0.5, roughness: 0.4 }), solar: std(0xffffff, { map: TEX.solar, roughness: 0.25, metalness: 0.5 }),
   warn: basic(0xffffff, { map: TEX.warn, transparent: true, alphaTest: 0.3 }),
   zip: std(0xffd23a, { emissive: 0xffa20a, emissiveIntensity: 0.9 }), bounce: std(0x5fd0ff, { emissive: 0x1a8de0, emissiveIntensity: 1 }),
+  ink: basic(0x1a0f22, { side: THREE.BackSide }),
   live: std(0x9fe4ff, { emissive: 0x4cc9ff, emissiveIntensity: 1.5 }), wire: basic(0x1e1826),
   bulbOff: std(0x4a4f63, { roughness: 0.4 }), bulbOn: basic(0xfff3c4), lampHead: std(0x2a2c36, { metalness: 0.6, roughness: 0.4 }),
   beam: basic(0xffc46b, { transparent: true, opacity: 0.16, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
@@ -667,6 +670,7 @@ const box = (ch, mat, x, y, z, w, h, d) => mesh(ch, GEO.box, mat, x, y, z, w, h,
 const cyl = (ch, mat, x, y, z, r, h) => mesh(ch, GEO.cyl, mat, x, y, z, r, h, r);
 function part(g, geo, mat, x, y, z, sx, sy, sz) { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.scale.set(sx, sy, sz); g.add(m); return m; }
 
+let curHouse = null;
 function addWindow(ch, wx, wy, top, st, row) {
   const by = wy - 0.63;
   mesh(ch, GEO.arch, M.frame, wx, by - 0.1, 2.44, 1.1, 1.2, 1);
@@ -680,14 +684,14 @@ function addWindow(ch, wx, wy, top, st, row) {
     const g = new THREE.Group(); g.position.set(wx + 1.15, by + 0.15, 2.66);
     part(g, GEO.box, [M.white, M.white, M.white, M.white, M.acFront, M.white], 0, 0, 0, 0.62, 0.46, 0.34); addTo(ch, g);
   }
-  windows.push({ ch, x: wx, y: wy, top, meshes: [gl], lit: false, litT: 0, mat: null });
+  const w = { ch, x: wx, y: wy, top, meshes: [gl], lit: false, litT: 0, mat: null, house: curHouse }; windows.push(w); if (curHouse) curHouse.windows.push(w);
 }
 function addTriple(ch, wx, wy, top) {
   const by = wy - 0.66;
   box(ch, M.frame, wx, wy - 0.05, 2.44, 2.05, 1.62, 0.04);
   const ms = [-0.6, 0, 0.6].map((o) => mesh(ch, GEO.arch, M.glass, wx + o, by, 2.47, 0.44, 1.08, 1));
   box(ch, M.cornice, wx, by - 0.08, 2.52, 2.25, 0.12, 0.24);
-  windows.push({ ch, x: wx, y: wy, top, meshes: ms, lit: false, litT: 0, mat: null });
+  const w = { ch, x: wx, y: wy, top, meshes: ms, lit: false, litT: 0, mat: null, house: curHouse }; windows.push(w); if (curHouse) curHouse.windows.push(w);
 }
 function addHouse(ch, x0, x1, top, kind = 'roof') {
   const w = x1 - x0, cx = (x0 + x1) / 2, ti = (Math.random() * TINTS.length) | 0;
@@ -700,13 +704,15 @@ function addHouse(ch, x0, x1, top, kind = 'roof') {
   box(ch, M.cornice, cx, top - 0.14, 0.05, w + 0.34, 0.3, 5.25);
   box(ch, M.cornice, cx, top - 0.62, 2.47, w, 0.1, 0.12);
   box(ch, M.cornice, cx, top + 0.3, -2.3, w, 0.6, 0.3);
-  platforms.push({ ch, x0, x1, top, kind });
+  const house = { x0, x1, top, windows: [], lit: false }; curHouse = house;
+  platforms.push({ ch, x0, x1, top, kind, house });
   const st = { shutters: Math.random() < 0.45, balcony: Math.random() < 0.4, triple: Math.random() < 0.35, ac: Math.random() < 0.6 };
   let row = 0;
   for (let wy = top - 1.95; wy > 1.6 && row < 3; wy -= 2.5, row++) {
     if (row === 0 && st.triple && w > 5) { for (let wx = x0 + 2.1; wx < x1 - 1.9; wx += 3.7) addTriple(ch, wx, wy, top); }
     else for (let wx = x0 + 1.3; wx < x1 - 0.9; wx += 2.3) addWindow(ch, wx, wy, top, st, row);
   }
+  curHouse = null;
   // rooftop life at the back (decor)
   for (let dx = x0 + rand(1, 3); dx < x1 - 1.2; dx += rand(4, 8)) {
     const r = Math.random();
@@ -746,6 +752,11 @@ function addObstacle(ch, kind, x, top) {
     const c2 = part(g, GEO.cyl, M.live, 0, 0.55, 0, 0.045, 1.7, 0.045); c2.rotation.z = Math.PI / 2 + 0.1;
     part(g, GEO.plane, M.warn, -0.85, 1.25, 0.1, 0.5, 0.5, 1);
   }
+  g.children.slice().forEach((m) => { // inverted-hull outline (cel-style ink line)
+    if (m.geometry === GEO.plane || !m.isMesh) return;
+    const o = new THREE.Mesh(m.geometry, M.ink); o.position.copy(m.position); o.rotation.copy(m.rotation);
+    const t = m.geometry === GEO.sphere ? 0.06 : 0.12; o.scale.set(m.scale.x + t, m.scale.y + t, m.scale.z + t); g.add(o);
+  });
   addTo(ch, g);
   const ob = { ch, kind, x0: x - w / 2, x1: x + w / 2, base: top, top: top + h, group: g, hit: false, knock: null };
   obstacles.push(ob);
@@ -774,19 +785,36 @@ function addPole(ch, x, height) {
   box(ch, M.pole, x, height - 0.25, -0.45, 1.4, 0.13, 0.13);
   cyl(ch, M.insul, x - 0.5, height - 0.1, -0.45, 0.06, 0.18); cyl(ch, M.insul, x + 0.5, height - 0.1, -0.45, 0.06, 0.18);
 }
+function ropeMat() {
+  return new THREE.ShaderMaterial({
+    uniforms: { time: U_TIME, litX: { value: -1e9 }, headX: { value: -1e9 }, hot: { value: 0 }, power: { value: 1 } },
+    vertexShader: 'varying float vX; varying vec3 vN; void main(){ vX=position.x; vN=normalize(normalMatrix*normal); gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
+    fragmentShader: `uniform float time; uniform float litX; uniform float headX; uniform float hot; uniform float power; varying float vX; varying vec3 vN;
+    void main(){ float rim=pow(1.-abs(vN.z),2.), sh=.6+.4*max(vN.y,0.);
+      vec3 c=vec3(.23,.15,.12)*sh+vec3(1.,.72,.25)*(.28+.25*rim);            // unlit: dark braided rope, faint gold
+      c+=vec3(1.,.8,.4)*.35*step(.93,fract(vX*1.6-time*.8));                   // little sparks creeping along: walk me
+      float pulse=.8+.2*sin(vX*2.4-time*10.);
+      vec3 L=vec3(1.,.74,.25)*(1.25+.6*rim)*pulse;                              // lit: glowing gold
+      float h=exp(-max(0.,headX-vX)*1.2)*step(vX,headX+.05)*hot;              // white-hot right behind the ball
+      L=mix(L,vec3(1.,.98,.9)*1.8,h);
+      c=mix(c,L*power+c*(1.-power),step(vX,litX));
+      gl_FragColor=vec4(c,1.); }`
+  });
+}
 const cableY = (c, x) => { const t = (x - c.x0) / (c.x1 - c.x0); return c.y0 + (c.y1 - c.y0) * t - Math.sin(t * Math.PI) * c.sag; };
 function cableGeo(c, extra = 0, at = 0.5) {
   const pts = [];
   for (let i = 0; i <= 24; i++) {
     const x = c.x0 + ((c.x1 - c.x0) * i) / 24, t = i / 24;
-    pts.push(new THREE.Vector3(x, cableY(c, x) - extra * Math.exp(-Math.pow((t - at) * 3.2, 2)), 0));
+    pts.push(new THREE.Vector3(x, cableY(c, x) - extra * Math.exp(-Math.pow((t - at) * 3.2, 2)) * Math.sin(t * Math.PI), 0));
   }
-  return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 40, c.type === 'zip' ? 0.09 : 0.11, 6, false);
+  return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 48, c.type === 'zip' ? 0.1 : 0.11, 6, false);
 }
 function addCable(ch, type, x0, y0, x1, y1, sag) {
-  const c = { ch, type, x0, y0, x1, y1, sag, wob: 0, wobT: 0, at: 0.5 };
+  const c = { ch, type, x0, y0, x1, y1, sag, wob: 0, wobT: 0, wobPh: 0, at: 0.5, dip: 0, dipV: 0, litX: -1e9, hot: 0, done: false };
   c.geo = cableGeo(c); ch.geos.push(c.geo);
-  c.mesh = addTo(ch, new THREE.Mesh(c.geo, type === 'zip' ? M.zip : M.bounce));
+  if (type === 'zip') { c.mat = ropeMat(); ch.geos.push(c.mat); }
+  c.mesh = addTo(ch, new THREE.Mesh(c.geo, type === 'zip' ? c.mat : M.bounce));
   cables.push(c); return c;
 }
 function addBackground(ch, x0, x1) {
@@ -837,7 +865,7 @@ function genChunk() {
     ch.x1 = x1; gen.x = x1; gen.count++; addBackground(ch, ch.x0, ch.x1); return;
   }
   let conn = Math.random(), ny;
-  if (conn < 0.55 || (gen.last !== 'gap' && conn < 0.6)) conn = 'gap'; else if (conn < 0.8) conn = 'zip'; else conn = 'bounce';
+  if (conn < 0.42) conn = 'gap'; else if (conn < 0.88) conn = 'zip'; else conn = 'bounce';
   if (conn === gen.last && conn !== 'gap') conn = 'gap';
   if (conn === 'gap') {
     if (Math.random() < 0.2) ny = clamp(y0 + rand(-2, 0.7), 2.5, 9);
@@ -1045,7 +1073,7 @@ function resetGame() {
     x: 0, y: 4 + R, px: 0, py: 4 + R, vy: 0, grounded: true, groundKind: 'roof', coyote: 0, jumpBuf: 0, jumps: 0, dropping: false,
     onCable: null, cableCd: 0, battery: 100, bonus: 0, speedMul: 0, spd: 0, invuln: 0, danger: 0, hitFlash: 0, hitStop: 0,
     trauma: 0, roll: 0, t: 0, tick: 0, lineIdx: 0, lineT: 0, railT: 0, streak: 0, streakT: 0, fovKick: 0,
-    evLand: 0, evJump: false, dispScore: 0, lastBonus: 0, arcT: 0, emberT: 0, dustT: 0
+    evLand: 0, evJump: false, groundPlat: null, dispScore: 0, lastBonus: 0, arcT: 0, emberT: 0, dustT: 0
   });
   A.gap = 20; A.x = S.x - A.gap;
   SQ.s = 0; SQ.v = 0; AF.feetY = 4; AF.surpriseT = 0; setAlfFrame('run');
@@ -1156,12 +1184,30 @@ $('share-btn').addEventListener('click', async () => {
 document.addEventListener('visibilitychange', () => { if (document.hidden && !window.__noAutoPause && S.running && S.started && !S.paused) togglePause(true); });
 
 // ================= Simulation (fixed 120 Hz) =================
+function leaveRope(c) {
+  // the rope springs back (follow-through) and stays lit where you walked
+  c.wob = c.dip / 0.55; c.wobT = 0; c.wobPh = Math.PI / 2; c.dip = 0; c.dipV = 0;
+  if (S.x >= c.x1 - 0.5 && !c.done) { c.done = true; c.litX = c.x1 + 1; S.bonus += 100; popup('+100 ROPE LIT!', c.x1, cableY(c, c.x1) + 1.2, '#ffd34d'); sfx.ropeLit(); burst(c.x1, c.y1, 18, 0xffd34d, 5); }
+  S.onCable = null;
+}
+function lightHouse(h) {
+  h.lit = true;
+  const ws = h.windows.slice().sort((a, b) => Math.abs(a.x - S.x) - Math.abs(b.x - S.x));
+  ws.forEach((w) => { if (w.lit) return; w.lit = true; w.litT = -(Math.abs(w.x - S.x) * 0.045 + (h.top - w.y) * 0.03); }); // ripple from where you landed
+  const n = ws.length; if (!n) return;
+  S.bonus += 20 * n; sfx.house();
+  popup('HOUSE LIT +' + 20 * n, S.x, S.y + 1.4, '#ffe08a');
+  for (let i = 0; i < 16; i++) emit(SPK, rand(h.x0, h.x1), h.top + 0.05, 0.6, rand(-1, 1), rand(1.5, 4), rand(0, 1), rand(0.4, 0.8), rand(0.25, 0.4), 0xffd34d, 4, 1.4, 0);
+}
 function physics(dt, spd) {
   const prevX = S.x, prevY = S.y, wasGrounded = S.grounded, vyBefore = S.vy;
   S.grounded = false;
   if (S.onCable) {
-    const c = S.onCable; S.x += spd * 1.3 * dt;
-    if (S.x >= c.x1) { S.onCable = null; S.cableCd = 0.25; S.vy = 4; } else { S.y = cableY(c, S.x) + 0.45; S.vy = 0; }
+    const c = S.onCable; S.x += spd * 1.1 * dt;
+    c.dipV += ((0.3 - c.dip) * 90 - c.dipV * 9) * dt; c.dip += c.dipV * dt;          // rope sags under the ball (spring)
+    c.at = (S.x - c.x0) / (c.x1 - c.x0); c.litX = Math.max(c.litX, S.x);
+    if (S.x >= c.x1) { leaveRope(c); S.cableCd = 0.25; S.vy = 4; }
+    else { S.y = cableY(c, S.x) - c.dip * Math.sin(c.at * Math.PI) + 0.45; S.vy = 0; }
   } else { S.x += spd * dt; S.vy -= G * dt; S.y += S.vy * dt; }
   if (!S.onCable) {
     for (const p of platforms) {
@@ -1177,7 +1223,7 @@ function physics(dt, spd) {
       }
       if (S.x + R * 0.3 >= p.x0 && S.x - R * 0.3 <= p.x1 && S.vy <= 0 && prevY - R >= p.top - 0.2 && S.y - R <= p.top) {
         if (!wasGrounded) S.evLand = Math.max(S.evLand, -vyBefore);
-        S.y = p.top + R; S.vy = 0; S.grounded = true; S.jumps = 0; S.dropping = false; S.groundKind = p.kind;
+        S.y = p.top + R; S.vy = 0; S.grounded = true; S.jumps = 0; S.dropping = false; S.groundKind = p.kind; S.groundPlat = p;
       }
     }
   }
@@ -1186,15 +1232,17 @@ function physics(dt, spd) {
     for (const c of cables) {
       if (S.x <= c.x0 || S.x >= c.x1) continue;
       const cy = cableY(c, S.x);
-      if (c.type === 'zip' && S.vy <= 2 && Math.abs(S.y - (cy + 0.45)) < 0.8) {
-        S.onCable = c; S.y = cy + 0.45; S.vy = 0; S.jumps = 1; S.bonus += 50;
-        popup('+50 ZIP!', S.x, S.y + 1, '#ffd34d'); sfx.rail(); SQ.v += 4; break;
+      if (c.type === 'zip' && ((S.vy <= 2 && Math.abs(S.y - (cy + 0.45)) < 0.8) || (S.vy < 0 && prevY - R >= cy - 0.35 && S.y - R <= cy + 0.05))) {
+        c.dipV = Math.max(1.5, -S.vy * 0.35);                                       // the rope gives on landing
+        S.onCable = c; S.y = cy + 0.45; S.vy = 0; S.jumps = 1; S.dropping = false; S.bonus += 25;
+        if (c.litX < c.x0) popup('ROPE WALK!', S.x, S.y + 1, '#ffd34d');
+        sfx.rail(); SQ.s = 0.25; SQ.v -= 5; c.wob = 0; break;
       }
       if (c.type === 'bounce' && S.vy < 0 && prevY - R >= cy - 0.25 && S.y - R <= cy) {
         let bv = BOUNCE_V;
         if (c.nx !== undefined) { const tt = Math.max(0.05, (c.nx - S.x) / Math.max(1, spd)); bv = clamp((c.ny + R + 0.35 - (cy + R) + 0.5 * G * tt * tt) / tt, BOUNCE_V, 22.5); }
         S.y = cy + R; S.vy = bv; S.jumps = 1; S.dropping = false; S.cableCd = 0.2;
-        c.wob = 1; c.wobT = 0; c.at = (S.x - c.x0) / (c.x1 - c.x0);
+        c.wob = 1; c.wobT = 0; c.wobPh = 0; c.at = (S.x - c.x0) / (c.x1 - c.x0);
         SQ.s = 0.4; SQ.v = -10; S.fovKick = 7; S.trauma = Math.max(S.trauma, 0.25);
         sfx.bounce(); popup('BOING!', S.x, S.y + 1, '#5fd0ff'); burst(S.x, S.y - R, 14, 0x5fd0ff, 5); break;
       }
@@ -1216,7 +1264,7 @@ function step(dt) {
   const spd = speedAtX(S.x) * S.speedMul * lowPow; S.spd = spd;
 
   if (S.jumpBuf > 0) {
-    if (S.onCable) { S.onCable = null; S.cableCd = 0.3; S.vy = 12; S.jumps = 1; S.jumpBuf = 0; sfx.jump(); S.evJump = true; }
+    if (S.onCable) { leaveRope(S.onCable); S.onCable = null; S.cableCd = 0.3; S.vy = 12; S.jumps = 1; S.jumpBuf = 0; sfx.jump(); S.evJump = true; }
     else if (S.grounded || S.coyote > 0) { S.vy = JUMP_V; S.grounded = false; S.coyote = 0; S.jumps = 1; S.jumpBuf = 0; sfx.jump(); S.evJump = true; puff(S.x - 0.2, S.y - R, 3); }
     else if (S.jumps < 2) { S.vy = DJUMP_V; S.jumps = 2; S.jumpBuf = 0; S.dropping = false; sfx.jump2(); S.evJump = true; burst(S.x, S.y - 0.3, 12, 0xffd34d, 4); }
     S.jumpBuf -= dt;
@@ -1235,7 +1283,7 @@ function step(dt) {
   S.battery -= dt * 1.6;
   if (S.grounded && S.groundKind === 'solar') { S.battery = Math.min(100, S.battery + dt * 22); if (Math.random() < dt * 25) emit(SPK, S.x + rand(-0.5, 0.5), S.y - R, 0.2, 0, rand(1, 3), 0, 0.6, 0.35, 0x8ff5a8, -2, 1, 0); }
 
-  for (const w of windows) if (!w.lit && S.x >= w.x && S.x - w.x < 4 && S.y > w.top - 0.3) { w.lit = true; w.litT = 0; S.bonus += 10; }
+  if (S.grounded && S.groundPlat && S.groundPlat.house && !S.groundPlat.house.lit && S.groundPlat.house.top === S.groundPlat.top) lightHouse(S.groundPlat.house);
   for (const l of lamps) {
     if (l.lit) continue;
     const dx = S.x - l.x, dy = S.y - l.y;
@@ -1464,6 +1512,7 @@ function drawFX(dt, rx, ry) {
     if (!w.lit) continue;
     if (w.litT < 1) {
       w.litT = Math.min(1, w.litT + dt / 0.35);
+      if (w.litT < 0) continue;
       if (!w.mat) { w.mat = pick(M.lit).clone(); w.meshes.forEach((m) => { m.material = w.mat; }); }
       const k = easeOutCubic(w.litT); w.mat.color.setRGB(lerp(0.2, 1, k), lerp(0.16, 1, k), lerp(0.3, 1, k));
       if (w.litT >= 1) { const shared = M.lit[w.mat.map === M.lit[0].map ? 0 : 1]; w.meshes.forEach((m) => { m.material = shared; }); w.mat.dispose(); w.mat = null; }
@@ -1506,14 +1555,20 @@ function drawFX(dt, rx, ry) {
   }
   // energy travelling along cables (shows the affordance)
   for (const c of cables) {
-    const zip = c.type === 'zip';
-    for (let i = 0; i < 4; i++) {
-      const t = (i / 4 + now * (zip ? 0.35 : 0.2)) % 1, x = c.x0 + (c.x1 - c.x0) * t;
-      glowSys.push(x, cableY(c, x), 0.1, zip ? 1 : 0.4, zip ? 0.82 : 0.82, zip ? 0.3 : 1, 0.9, 0.85);
+    const zip = c.type === 'zip', riding = S.onCable === c;
+    if (zip) {
+      c.hot = damp(c.hot, riding ? 1 : 0, riding ? 12 : 2.5, dt);
+      const u = c.mat.uniforms; u.litX.value = c.litX; u.headX.value = riding ? S.x : u.headX.value; u.hot.value = c.hot; u.power.value = pw;
+      const lx = Math.min(c.litX, c.x1);
+      for (let x = c.x0 + 0.6; x < lx; x += 1.4) glowSys.push(x, cableY(c, x) - (riding ? c.dip * Math.sin(((x - c.x0) / (c.x1 - c.x0)) * Math.PI) * Math.exp(-Math.pow((x - S.x) / (c.x1 - c.x0) * 3.2, 2)) : 0), 0.15, 1, 0.75, 0.3, 1.5, 0.22 * pw);
+      if (c.litX >= c.x1) { glowSys.push(c.x0, c.y0, 0.1, 1, 0.85, 0.5, 1.8, 0.6 * pw); glowSys.push(c.x1, c.y1, 0.1, 1, 0.85, 0.5, 1.8, 0.6 * pw); }
+    } else for (let i = 0; i < 4; i++) {
+      const t = (i / 4 + now * 0.2) % 1, x = c.x0 + (c.x1 - c.x0) * t;
+      glowSys.push(x, cableY(c, x), 0.1, 0.4, 0.82, 1, 0.9, 0.85);
     }
-    if (c.wob > 0.01) { // bounce wire twangs (follow-through)
-      c.wobT += dt; c.wob *= Math.exp(-5 * dt);
-      const extra = Math.sin(c.wobT * 34) * c.wob * 0.55;
+    if (c.wob > 0.01 || riding) { // ropes sag under the ball; wires twang (follow-through)
+      c.wobT += dt; c.wob *= Math.exp(-5 * dt); if (c.wob <= 0.01) c.wob = 0;
+      const extra = (riding ? c.dip : 0) + Math.sin(c.wobT * 30 + c.wobPh) * c.wob * 0.55;
       const old = c.geo; c.geo = cableGeo(c, extra, c.at); c.mesh.geometry = c.geo; old.dispose();
       const i = c.ch.geos.indexOf(old); if (i >= 0) c.ch.geos[i] = c.geo;
     }
@@ -1617,7 +1672,7 @@ const FG = { items: [], nextX: -1e9, lagY: 0, lastY: null, group: new THREE.Grou
 scene.add(FG.group);
 function fgSpawn(x) {
   const kd = pick(FG_KIND), z = rand(8.5, 11.5);
-  const mat = new THREE.MeshBasicMaterial({ map: FG_TEX[kd.t], transparent: true, depthWrite: false, depthTest: false, fog: false, opacity: rand(0.85, 1) });
+  const mat = new THREE.MeshBasicMaterial({ map: FG_TEX[kd.t], transparent: true, depthWrite: false, depthTest: false, fog: false, opacity: rand(0.55, 0.72) });
   const m = new THREE.Mesh(GEO.plane || (GEO.plane = new THREE.PlaneGeometry(1, 1)), mat);
   m.renderOrder = 30; FG.group.add(m);
   const it = { m, x, z, kd, hF: kd.h * rand(0.8, 1.15), flip: Math.random() < 0.5 ? -1 : 1, sway: rand(0, 6) };
@@ -1716,7 +1771,7 @@ function frame(dt) {
 
 window.__lebon = {
   S, A, get chunks() { return chunks; }, get obstacles() { return obstacles; }, get platforms() { return platforms; },
-  get cables() { return cables; }, frame, jump: pressJump, drop: pressDrop, start: startRun
+  get cables() { return cables; }, get windows() { return windows; }, frame, jump: pressJump, drop: pressDrop, start: startRun
 };
 
 resize();
