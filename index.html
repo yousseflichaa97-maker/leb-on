@@ -260,13 +260,52 @@ function ensureAudio() {
   if (!ac) {
     const C = window.AudioContext || window.webkitAudioContext; if (!C) return;
     ac = new C();
-    master = ac.createGain(); master.gain.value = muted ? 0 : 1; master.connect(ac.destination);
+    const comp = ac.createDynamicsCompressor(); comp.threshold.value = -20; comp.knee.value = 12; comp.ratio.value = 4; comp.attack.value = 0.004; comp.release.value = 0.2;
+    const makeup = ac.createGain(); makeup.gain.value = 1.5; comp.connect(makeup); makeup.connect(ac.destination);
+    master = ac.createGain(); master.gain.value = muted ? 0 : 1; master.connect(comp);
     sfxBus = ac.createGain(); sfxBus.gain.value = 0.9; sfxBus.connect(master);
     musicBus = ac.createGain(); musicBus.gain.value = 0; musicBus.connect(master);
     noiseBuf = ac.createBuffer(1, ac.sampleRate * 0.6, ac.sampleRate);
     const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
   }
-  if (ac.state === 'suspended') ac.resume();
+  if (ac.state !== 'running') ac.resume();
+}
+// iPhones mute web audio when the ring/silent switch is on silent. Declaring a "playback" session (iOS 17+)
+// and keeping a silent <audio> element looping (older iOS) makes the game sound like a video does.
+let silentEl = null;
+function silentWavURL() {
+  const n = 4410, b = new ArrayBuffer(44 + n * 2), v = new DataView(b), w = (o, t) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+  w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, 44100, true); v.setUint32(28, 88200, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n * 2, true);
+  return URL.createObjectURL(new Blob([b], { type: 'audio/wav' }));
+}
+function unlockAudio() {
+  try { if (navigator.audioSession && navigator.audioSession.type !== 'playback') navigator.audioSession.type = 'playback'; } catch (e) {}
+  ensureAudio(); if (!ac) return;
+  if (!silentEl) { silentEl = new Audio(silentWavURL()); silentEl.loop = true; silentEl.setAttribute('playsinline', ''); silentEl.preload = 'auto'; }
+  if (silentEl.paused) silentEl.play().catch(() => {});
+  const s = ac.createBufferSource(); s.buffer = ac.createBuffer(1, 1, 22050); s.connect(ac.destination); s.start(0);
+}
+['touchend', 'pointerup', 'click', 'keydown'].forEach((ev) => document.addEventListener(ev, unlockAudio, { capture: true, passive: true }));
+document.addEventListener('visibilitychange', () => {
+  if (!ac) return;
+  if (document.hidden) { if (silentEl) silentEl.pause(); }
+  else { if (ac.state !== 'running') ac.resume(); if (silentEl) silentEl.play().catch(() => {}); }
+});
+function pluck(f, dur, vol, delay, bus, bright = 2400, type = 'sawtooth') { // oud / qanun-like pluck: bright attack that darkens
+  if (!ac) return;
+  const t0 = ac.currentTime + delay, o = ac.createOscillator(), fl = ac.createBiquadFilter(), g = ac.createGain();
+  o.type = type; o.frequency.setValueAtTime(f, t0);
+  fl.type = 'lowpass'; fl.Q.value = 2; fl.frequency.setValueAtTime(bright, t0); fl.frequency.exponentialRampToValueAtTime(Math.max(200, f * 1.5), t0 + dur);
+  g.gain.setValueAtTime(0.0001, t0); g.gain.linearRampToValueAtTime(vol, t0 + 0.004); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  o.connect(fl); fl.connect(g); g.connect(bus || sfxBus); o.start(t0); o.stop(t0 + dur + 0.05);
+}
+function pad(freqs, dur, vol, delay, bus) {
+  if (!ac) return;
+  const t0 = ac.currentTime + delay, g = ac.createGain(), fl = ac.createBiquadFilter();
+  fl.type = 'lowpass'; fl.frequency.value = 1400; g.gain.setValueAtTime(0.0001, t0); g.gain.linearRampToValueAtTime(vol, t0 + dur * 0.35); g.gain.linearRampToValueAtTime(0.0001, t0 + dur);
+  fl.connect(g); g.connect(bus);
+  freqs.forEach((f, i) => { const o = ac.createOscillator(); o.type = i ? 'triangle' : 'sawtooth'; o.frequency.value = f; o.detune.value = (i - 1) * 6; o.connect(fl); o.start(t0); o.stop(t0 + dur + 0.05); });
 }
 function tone(f, f2, dur, type = 'sine', vol = 0.14, delay = 0, bus) {
   if (!ac) return;
@@ -307,19 +346,24 @@ makePhrase();
 function setMusic(on) {
   if (!ac) return; musicOn = on;
   const t = ac.currentTime; musicBus.gain.cancelScheduledValues(t); musicBus.gain.setValueAtTime(musicBus.gain.value, t);
-  musicBus.gain.linearRampToValueAtTime(on ? 0.55 : 0, t + (on ? 1.2 : 0.5));
+  musicBus.gain.linearRampToValueAtTime(on ? 0.7 : 0, t + (on ? 1.2 : 0.5));
   if (on) { nextT = t + 0.05; stepI = 0; }
 }
+// chord roots per bar (16 eighths): D, D, Gm, C  — Hijaz on D
+const BARS = [[146.83, [293.66, 369.99, 440]], [146.83, [293.66, 369.99, 440]], [196, [293.66, 392, 466.16]], [130.81, [261.63, 311.13, 392]]];
 setInterval(() => {
   if (!ac || !musicOn) return;
-  const e8 = 60 / 104 / 2;
+  const e8 = 60 / 108 / 2;
   while (nextT < ac.currentTime + 0.15) {
-    const d = Math.max(0, nextT - ac.currentTime), beat = MAQSUM[stepI % 8];
-    if (beat === 'D') tone(115, 52, 0.24, 'sine', 0.42, d, musicBus);
-    if (beat === 'T') noise(0.05, 0.16, 3800, 'highpass', 1.2, d, musicBus);
-    if (stepI % 16 === 0) tone(73.4, 72, 0.9, 'triangle', 0.1, d, musicBus);
+    const d = Math.max(0, nextT - ac.currentTime), beat = MAQSUM[stepI % 8], bar = BARS[Math.floor(stepI / 16) % 4];
+    // doumbek: the low "dum" gets a mid-range body so phone speakers can play it
+    if (beat === 'D') { tone(190, 92, 0.2, 'sine', 0.5, d, musicBus); noise(0.09, 0.3, 330, 'bandpass', 1.4, d, musicBus); }
+    if (beat === 'T') { noise(0.05, 0.26, 2700, 'bandpass', 1.8, d, musicBus); tone(880, 640, 0.03, 'triangle', 0.05, d, musicBus); }
+    if (beat === '' && Math.random() < 0.45) noise(0.025, 0.07, 5200, 'highpass', 1, d, musicBus);
+    if (stepI % 16 === 0) pad(bar[1], e8 * 16, 0.035, d, musicBus);
+    if (stepI % 4 === 0) pluck(stepI % 8 === 0 ? bar[0] : bar[0] * 1.5, 0.32, 0.16, d, musicBus, 1100);
     const n = phrase[stepI % 16];
-    if (n >= 0) { const f = 293.66 * Math.pow(2, HIJAZ[n] / 12); tone(f, f * 0.995, 0.26, 'triangle', 0.055, d, musicBus); }
+    if (n >= 0) { const f = 293.66 * Math.pow(2, HIJAZ[n] / 12); pluck(f, 0.42, 0.12, d, musicBus, 3200); tone(f * 2, f * 2, 0.2, 'sine', 0.025, d + 0.01, musicBus); }
     stepI++; if (stepI % 64 === 0) makePhrase();
     nextT += e8;
   }
@@ -463,6 +507,24 @@ TEX.solar = canvasTex(128, 128, (g, w, h) => {
   g.strokeStyle = 'rgba(200,225,255,.55)'; g.lineWidth = 2; for (let i = 0; i <= 4; i++) { g.beginPath(); g.moveTo(i * 32, 0); g.lineTo(i * 32, h); g.stroke(); g.beginPath(); g.moveTo(0, i * 32); g.lineTo(w, i * 32); g.stroke(); }
 });
 
+TEX.stripes = canvasTex(64, 64, (g, w, h) => {
+  g.fillStyle = '#ffc928'; g.fillRect(0, 0, w, h); g.fillStyle = '#1b1620';
+  for (let i = -2; i < 4; i++) { g.beginPath(); g.moveTo(i * 32, 0); g.lineTo(i * 32 + 16, 0); g.lineTo(i * 32 + 16 + 64, h); g.lineTo(i * 32 + 64, h); g.closePath(); g.fill(); }
+}, true);
+TEX.stripes.repeat.set(3, 1);
+TEX.tiles = canvasTex(128, 128, (g, w, h) => {
+  for (let y = 0; y < 2; y++) for (let x = 0; x < 2; x++) { g.fillStyle = `hsl(${rand(18, 28)},${rand(20, 27)}%,${rand(47, 53)}%)`; g.fillRect(x * 64, y * 64, 64, 64); }
+  for (let i = 0; i < 500; i++) { g.fillStyle = `rgba(${Math.random() < 0.5 ? '255,240,220' : '40,20,10'},${rand(0.03, 0.08)})`; g.fillRect(rand(0, w), rand(0, h), rand(1, 3), rand(1, 3)); }
+  g.fillStyle = 'rgba(60,38,28,.55)'; g.fillRect(0, 0, w, 3); g.fillRect(0, 64, w, 3); g.fillRect(0, 0, 3, h); g.fillRect(64, 0, 3, h);
+}, true);
+TEX.gen = canvasTex(256, 128, (g, w, h) => {
+  const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#ffd23c'); gr.addColorStop(1, '#e09a10'); g.fillStyle = gr; g.fillRect(0, 0, w, h);
+  g.fillStyle = '#2a1d0c'; for (let y = 20; y < 104; y += 10) { g.beginPath(); g.roundRect ? g.roundRect(150, y, 92, 5, 2.5) : g.rect(150, y, 92, 5); g.fill(); }
+  g.fillStyle = '#2a1d0c'; g.font = 'bold 46px sans-serif'; g.textAlign = 'center'; g.fillText('مولّد', 72, 64);
+  g.font = 'bold 17px sans-serif'; g.fillText('GENERATOR', 72, 94);
+  g.fillStyle = '#d8392b'; g.beginPath(); g.arc(20, 112, 6, 0, 7); g.fill();
+});
+
 // ---------- Geometry & materials ----------
 const archShape = new THREE.Shape();
 archShape.moveTo(-0.5, 0); archShape.lineTo(0.5, 0); archShape.lineTo(0.5, 0.7); archShape.absarc(0, 0.7, 0.5, 0, Math.PI, false); archShape.lineTo(-0.5, 0);
@@ -496,6 +558,11 @@ const M = {
   beam: basic(0xffc46b, { transparent: true, opacity: 0.16, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
   street: std(0x3a2e45, { roughness: 1 }), cypress: std(0x24452f), pine: std(0x2e5a3a), trunk: std(0x4d3423),
   terracotta: std(0xb7472a, { roughness: 0.75 }), cloth: [std(0xe94f64), std(0xffcf5a), std(0x4cc9ff), std(0xffffff)].map((m) => { m.side = THREE.DoubleSide; return m; }),
+  hz: std(0xffffff, { map: TEX.stripes, roughness: 0.5 }), redSteel: std(0xc8302a, { roughness: 0.42, metalness: 0.35 }),
+  gasO: std(0xf07a1e, { roughness: 0.32, metalness: 0.25 }), gasB: std(0x2766d0, { roughness: 0.32, metalness: 0.25 }), brass: std(0xd4ab4f, { roughness: 0.3, metalness: 0.75 }),
+  beacon: basic(0xff4a3a), decTank: std(0xc4ad96, { roughness: 0.9 }), decPale: std(0xbcab9a, { roughness: 0.9 }),
+  tiles: std(0xffffff, { map: TEX.tiles, roughness: 0.92 }),
+  danger: basic(0xff3a26, { side: THREE.BackSide, transparent: true, opacity: 0.45, blending: THREE.AdditiveBlending, depthWrite: false }),
   shadow: basic(0xffffff, { map: TEX.shadow, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 })
 };
 const BGF = [bgFacade(), bgFacade(), bgFacade(), bgFacade()];
@@ -702,6 +769,9 @@ function addHouse(ch, x0, x1, top, kind = 'roof') {
   ch.geos.push(fg);
   const fa = new THREE.Mesh(fg, M.facade[ti]); fa.position.set(cx, top / 2, 2.42); addTo(ch, fa);
   box(ch, M.cornice, cx, top - 0.14, 0.05, w + 0.34, 0.3, 5.25);
+  { const rg = new THREE.PlaneGeometry(w - 0.1, 4.6), ru = rg.attributes.uv; // terrace tiles, a mid tone so hazards pop
+    for (let k = 0; k < ru.count; k++) ru.setXY(k, (ru.getX(k) * (w - 0.1)) / 2.4, (ru.getY(k) * 4.6) / 2.4);
+    ch.geos.push(rg); const rf = new THREE.Mesh(rg, M.tiles); rf.rotation.x = -Math.PI / 2; rf.position.set(cx, top + 0.012, -0.12); addTo(ch, rf); }
   box(ch, M.cornice, cx, top - 0.62, 2.47, w, 0.1, 0.12);
   box(ch, M.cornice, cx, top + 0.3, -2.3, w, 0.6, 0.3);
   const house = { x0, x1, top, windows: [], lit: false }; curHouse = house;
@@ -716,9 +786,9 @@ function addHouse(ch, x0, x1, top, kind = 'roof') {
   // rooftop life at the back (decor)
   for (let dx = x0 + rand(1, 3); dx < x1 - 1.2; dx += rand(4, 8)) {
     const r = Math.random();
-    if (r < 0.35) { cyl(ch, M.tank, dx, top + 0.85, -1.6, 0.55, 1.3); cyl(ch, M.tankTop, dx, top + 1.53, -1.6, 0.3, 0.1); box(ch, M.metal, dx, top + 0.1, -1.6, 1.0, 0.2, 1.0); }
-    else if (r < 0.6) { const p = box(ch, M.solar, dx, top + 0.7, -1.4, 1.6, 0.06, 1.2); p.rotation.x = 0.6; const t = cyl(ch, M.white, dx, top + 1.15, -2.0, 0.2, 1.6); t.rotation.z = Math.PI / 2; }
-    else if (r < 0.8) { cyl(ch, M.metal, dx, top + 0.45, -1.8, 0.05, 0.9); const d = mesh(ch, GEO.sphere, M.white, dx + 0.1, top + 1.0, -1.65, 0.55, 0.55, 0.14); d.rotation.set(-0.3, 0.6, 0); }
+    if (r < 0.35) { cyl(ch, M.decTank, dx, top + 0.85, -1.6, 0.55, 1.3); cyl(ch, M.decPale, dx, top + 1.53, -1.6, 0.3, 0.1); box(ch, M.decPale, dx, top + 0.1, -1.6, 1.0, 0.2, 1.0); }
+    else if (r < 0.6) { const p = box(ch, M.solar, dx, top + 0.7, -1.4, 1.6, 0.06, 1.2); p.rotation.x = 0.6; const t = cyl(ch, M.decPale, dx, top + 1.15, -2.0, 0.2, 1.6); t.rotation.z = Math.PI / 2; }
+    else if (r < 0.8) { cyl(ch, M.metal, dx, top + 0.45, -1.8, 0.05, 0.9); const d = mesh(ch, GEO.sphere, M.decPale, dx + 0.1, top + 1.0, -1.65, 0.55, 0.55, 0.14); d.rotation.set(-0.3, 0.6, 0); }
     else {
       const len = Math.min(3.5, x1 - dx - 0.5); if (len < 1.5) continue;
       cyl(ch, M.metal, dx, top + 0.8, -1.9, 0.04, 1.6); cyl(ch, M.metal, dx + len, top + 0.8, -1.9, 0.04, 1.6);
@@ -728,37 +798,63 @@ function addHouse(ch, x0, x1, top, kind = 'roof') {
 }
 
 function addObstacle(ch, kind, x, top) {
+  // Every hazard shares one look: hazard-stripe base, blinking red beacon, ink outline wrapped in a pulsing red danger glow.
   const g = new THREE.Group(); g.position.set(x, top, 0);
-  let w, h;
-  if (kind === 'ac') {
-    w = 1.3; h = 1.0;
-    part(g, GEO.box, [M.white, M.white, M.white, M.white, M.acFront, M.white], 0, 0.55, 0, 1.3, 0.9, 0.9);
-    part(g, GEO.box, M.metal, -0.45, 0.05, 0, 0.1, 0.1, 0.8); part(g, GEO.box, M.metal, 0.45, 0.05, 0, 0.1, 0.1, 0.8);
+  const body = new THREE.Group(); g.add(body);
+  let w, h, beacon = null, fan = null, smoke = null;
+  const SIDE = M.genSide;
+  if (kind === 'gen') {
+    w = 1.7; h = 1.25;
+    part(body, GEO.box, M.hz, 0, 0.09, 0, 1.78, 0.18, 1.1);
+    part(body, GEO.box, [SIDE, SIDE, SIDE, SIDE, M.gen, SIDE], 0, 0.66, 0, 1.6, 0.96, 1.0);
+    part(body, GEO.box, M.ringDark, 0, 1.17, 0, 1.68, 0.07, 1.08);
+    part(body, GEO.cyl, M.metal, 0.55, 1.42, -0.25, 0.08, 0.5, 0.08);
+    beacon = [-0.55, 1.3, 0.25]; smoke = [0.55, 1.7, -0.25];
   } else if (kind === 'tank') {
-    w = 1.25; h = 1.6;
-    part(g, GEO.cyl, M.tank, 0, 0.78, 0, 0.62, 1.56, 0.62); part(g, GEO.cyl, M.tankTop, 0, 1.58, 0, 0.34, 0.08, 0.34);
-  } else if (kind === 'crates') {
-    w = 1.1; h = 1.4;
-    part(g, GEO.box, M.wood, 0, 0.42, 0, 1.1, 0.84, 1.0); const c = part(g, GEO.box, M.wood, 0.05, 1.12, 0, 0.78, 0.56, 0.78); c.rotation.y = 0.3;
-  } else if (kind === 'dish') {
-    w = 1.0; h = 1.25;
-    part(g, GEO.cyl, M.metal, 0, 0.45, 0, 0.07, 0.9, 0.07);
-    const d = part(g, GEO.sphere, M.white, 0, 0.95, 0.1, 0.52, 0.52, 0.15); d.rotation.x = -0.4;
-    const arm = part(g, GEO.cyl, M.metal, 0, 1.0, 0.45, 0.025, 0.7, 0.025); arm.rotation.x = 1.1;
+    w = 1.3; h = 1.75;
+    for (const lx of [-0.45, 0.45]) for (const lz of [-0.35, 0.35]) part(body, GEO.cyl, M.redSteel, lx, 0.27, lz, 0.05, 0.54, 0.05);
+    part(body, GEO.box, M.hz, 0, 0.55, 0, 1.25, 0.1, 1.0);
+    part(body, GEO.cyl, M.tank, 0, 1.12, 0, 0.62, 1.05, 0.62);
+    part(body, GEO.cyl, M.redSteel, 0, 1.69, 0, 0.32, 0.1, 0.32);
+    beacon = [0, 1.82, 0];
+  } else if (kind === 'ac') {
+    w = 1.45; h = 1.1;
+    part(body, GEO.box, M.hz, 0, 0.08, 0, 1.55, 0.16, 0.9);
+    part(body, GEO.box, [M.white, M.white, M.white, M.white, M.acFront, M.white], 0, 0.64, 0, 1.45, 0.96, 0.85);
+    fan = new THREE.Group(); fan.position.set(0.32, 0.64, 0.44); body.add(fan);
+    const b1 = part(fan, GEO.box, M.ringDark, 0, 0, 0, 0.56, 0.09, 0.02); b1.userData.noInk = true;
+    const b2 = part(fan, GEO.box, M.ringDark, 0, 0, 0, 0.09, 0.56, 0.02); b2.userData.noInk = true;
+    beacon = [-0.55, 1.2, 0.25];
+  } else if (kind === 'gas') {
+    w = 1.3; h = 1.25;
+    part(body, GEO.box, M.hz, 0, 0.07, 0, 1.35, 0.14, 0.75);
+    [[-0.38, M.gasO, 0], [0.04, M.gasB, 0.06], [0.42, M.gasO, -0.04]].forEach(([cx, m, dy]) => {
+      part(body, GEO.cyl, m, cx, 0.58 + dy / 2, 0, 0.21, 0.88 + dy, 0.21);
+      part(body, GEO.sphere, m, cx, 1.02 + dy, 0, 0.21, 0.12, 0.21);
+      const v = part(body, GEO.cyl, M.brass, cx, 1.14 + dy, 0, 0.06, 0.12, 0.06); v.userData.noInk = true;
+    });
+    beacon = [0.04, 1.32, 0];
   } else {
-    w = 1.8; h = 0.95;
-    part(g, GEO.cyl, M.pole, -0.85, 0.5, 0, 0.07, 1.0, 0.07); part(g, GEO.cyl, M.pole, 0.85, 0.5, 0, 0.07, 1.0, 0.07);
-    const c1 = part(g, GEO.cyl, M.live, 0, 0.85, 0, 0.055, 1.7, 0.055); c1.rotation.z = Math.PI / 2;
-    const c2 = part(g, GEO.cyl, M.live, 0, 0.55, 0, 0.045, 1.7, 0.045); c2.rotation.z = Math.PI / 2 + 0.1;
-    part(g, GEO.plane, M.warn, -0.85, 1.25, 0.1, 0.5, 0.5, 1);
+    w = 1.9; h = 0.95;
+    part(body, GEO.cyl, M.hz, -0.88, 0.5, 0, 0.08, 1.0, 0.08); part(body, GEO.cyl, M.hz, 0.88, 0.5, 0, 0.08, 1.0, 0.08);
+    const c1 = part(body, GEO.cyl, M.live, 0, 0.85, 0, 0.06, 1.76, 0.06); c1.rotation.z = Math.PI / 2;
+    const c2 = part(body, GEO.cyl, M.live, 0, 0.55, 0, 0.05, 1.76, 0.05); c2.rotation.z = Math.PI / 2 + 0.1;
+    part(body, GEO.plane, M.warn, -0.88, 1.3, 0.1, 0.55, 0.55, 1);
   }
-  g.children.slice().forEach((m) => { // inverted-hull outline (cel-style ink line)
-    if (m.geometry === GEO.plane || !m.isMesh) return;
-    const o = new THREE.Mesh(m.geometry, M.ink); o.position.copy(m.position); o.rotation.copy(m.rotation);
-    const t = m.geometry === GEO.sphere ? 0.06 : 0.12; o.scale.set(m.scale.x + t, m.scale.y + t, m.scale.z + t); g.add(o);
+  if (beacon) { const bm = part(body, GEO.sphere, M.beacon, beacon[0], beacon[1], beacon[2], 0.09, 0.09, 0.09); bm.userData.noInk = true; }
+  const solid = []; body.traverse((m) => { if (m.isMesh && m.geometry !== GEO.plane && !m.userData.noInk) solid.push(m); });
+  solid.forEach((m) => { // inverted hulls: dark ink line, then a soft red halo around it
+    const sp = m.geometry === GEO.sphere;
+    [[M.ink, sp ? 0.07 : 0.11], [M.danger, sp ? 0.16 : 0.28]].forEach(([mat, t]) => {
+      const o = new THREE.Mesh(m.geometry, mat); o.position.copy(m.position); o.rotation.copy(m.rotation);
+      o.scale.set(m.scale.x + t, m.scale.y + t, m.scale.z + t); if (mat === M.danger) o.renderOrder = 3; m.parent.add(o);
+    });
   });
+  const decals = [];
+  const sh = part(g, GEO.plane, M.shadow, 0, 0.016, 0.05, w * 1.35, 1.25, 1); sh.rotation.x = -Math.PI / 2; decals.push(sh);
   addTo(ch, g);
-  const ob = { ch, kind, x0: x - w / 2, x1: x + w / 2, base: top, top: top + h, group: g, hit: false, knock: null };
+  const ob = { ch, kind, x0: x - w / 2, x1: x + w / 2, base: top, top: top + h, group: g, body, hit: false, knock: null, decals, fan, smoke, smokeT: 0, ph: Math.random() * 6,
+    beacon: beacon && { x: x + beacon[0], y: top + beacon[1], z: beacon[2] } };
   obstacles.push(ob);
   if (kind !== 'live') platforms.push({ ch, x0: ob.x0, x1: ob.x1, top: ob.top, kind: 'obst', ob });
   return ob;
@@ -844,7 +940,7 @@ function addBackground(ch, x0, x1) {
 }
 function populateRoof(ch, x0, x1, top, spd, diff) {
   let x = x0 + spd * 0.9;
-  const end = x1 - spd * 0.55, kinds = diff > 0.15 ? ['ac', 'tank', 'crates', 'dish', 'live'] : ['ac', 'crates', 'dish'];
+  const end = x1 - spd * 0.55, kinds = diff > 0.15 ? ['ac', 'tank', 'gen', 'gas', 'live'] : ['ac', 'gas', 'gen'];
   while (x < end) {
     const ob = addObstacle(ch, pick(kinds), x, top);
     for (let i = -2; i <= 2; i++) addSpark(ch, x + i * spd * 0.12, ob.top + 0.7 + 1.2 * (1 - (i * i) / 5));
@@ -1118,7 +1214,7 @@ function caught(reason) {
 function hitObstacle(ob) {
   ob.hit = true;
   ob.knock = { vx: rand(6, 10), vy: rand(6, 9), spin: rand(-9, 9), t: 0 };
-  ob.group.scale.set(1.25, 0.75, 1.25);
+  ob.group.scale.set(1.25, 0.75, 1.25); ob.decals.forEach((d) => (d.visible = false));
   burst(S.x + 0.4, S.y, 30, ob.kind === 'live' ? 0x8fe3ff : 0xffb3a0, 8);
   puff(S.x + 0.5, S.y - 0.3, 6, 0xcdb79a, 2.4, 1.0);
   if (ob.kind === 'live') S.battery -= 12;
@@ -1580,6 +1676,17 @@ function drawFX(dt, rx, ry) {
     glowSys.push((ob.x0 + ob.x1) / 2, ob.base + 0.7, 0.2, 0.5, 0.85, 1, 2.2 * f, 0.4);
     if (Math.random() < dt * 14) emit(SPK, rand(ob.x0 + 0.2, ob.x1 - 0.2), ob.base + rand(0.5, 0.9), 0.1, rand(-2, 2), rand(1, 4), rand(-1, 1), 0.3, 0.3, 0x9fe4ff, 14, 1, 0);
   }
+  // hazards: blinking beacons, spinning AC fans, rattling generators, pulsing danger glow
+  M.danger.opacity = 0.3 + 0.2 * Math.sin(clock * 5.5);
+  for (const ob of obstacles) {
+    if (ob.hit) continue;
+    if (ob.beacon) { const on = Math.sin(clock * 6 + ob.ph) > -0.2; glowSys.push(ob.beacon.x, ob.beacon.y, ob.beacon.z + 0.1, 1, 0.28, 0.18, on ? 1.5 : 0.55, on ? 0.95 : 0.35); }
+    if (ob.fan) ob.fan.rotation.z -= dt * 16;
+    if (ob.kind === 'gen') {
+      ob.body.position.set(Math.sin(clock * 53 + ob.ph) * 0.012, Math.abs(Math.sin(clock * 41 + ob.ph)) * 0.018, 0);
+      ob.smokeT -= dt; if (ob.smokeT <= 0) { ob.smokeT = 0.16; emit(DUST, ob.group.position.x + ob.smoke[0], ob.base + ob.smoke[1], ob.smoke[2], rand(-0.3, 0.3), rand(0.9, 1.5), 0, rand(0.7, 1.1), rand(0.5, 0.8), 0x3e3846, -0.4, 0.6, 2.0); }
+    }
+  }
   // generator smoke (secondary action)
   for (const g of gens) { g.t -= dt; if (g.t <= 0) { g.t = 0.18; emit(DUST, g.x, g.y, -1.5, rand(-0.3, 0.3), rand(0.8, 1.4), 0, rand(1, 1.6), rand(0.6, 0.9), 0x4a4250, -0.4, 0.6, 2.2); } }
   // knocked obstacles fly on arcs
@@ -1602,9 +1709,11 @@ function updateCamera(dt, rx, ry) {
   const fov = baseFov + S.fovKick;
   if (Math.abs(camera.fov - fov) > 0.01) { camera.fov = fov; camera.updateProjectionMatrix(); }
   const tanHalf = Math.tan(THREE.MathUtils.degToRad(baseFov / 2));
-  const z0 = Math.max(19, 11 / (tanHalf * camera.aspect)), halfW = tanHalf * z0 * camera.aspect;
-  let offT = halfW * 0.38, tz = z0, ty = Math.max(5, ry + 1.5);
-  let lookT = -0.9;
+  // close-up framing; portrait eases back a little as speed rises so you still see what's coming
+  const port = camera.aspect < 1, wantHalfW = port ? 3.0 + 0.3 * clamp(S.spd || BASE_SPEED, BASE_SPEED, MAX_SPEED) : 0;
+  const z0 = Math.max(12.5, wantHalfW / (tanHalf * camera.aspect)), halfW = tanHalf * z0 * camera.aspect;
+  let offT = halfW * (port ? 0.68 : 0.5), tz = z0, ty = Math.max(4.4, ry + 1.0);
+  let lookT = -0.6;
   if (!S.started) { offT += Math.sin(clock * 0.25) * 1.2; ty += 2.5; lookT = 3.2; }
   if (S.over) {
     const k = easeInOut(Math.min(1, S.overT / 0.9));
@@ -1671,21 +1780,21 @@ const FG_KIND = [{ t: 0, a: 2, h: 0.5 }, { t: 0, a: 2, h: 0.42 }, { t: 1, a: 1, 
 const FG = { items: [], nextX: -1e9, lagY: 0, lastY: null, group: new THREE.Group() };
 scene.add(FG.group);
 function fgSpawn(x) {
-  const kd = pick(FG_KIND), z = rand(8.5, 11.5);
+  const kd = pick(FG_KIND), z = 0, dz = rand(0.4, 0.55);
   const mat = new THREE.MeshBasicMaterial({ map: FG_TEX[kd.t], transparent: true, depthWrite: false, depthTest: false, fog: false, opacity: rand(0.55, 0.72) });
   const m = new THREE.Mesh(GEO.plane || (GEO.plane = new THREE.PlaneGeometry(1, 1)), mat);
   m.renderOrder = 30; FG.group.add(m);
-  const it = { m, x, z, kd, hF: kd.h * rand(0.8, 1.15), flip: Math.random() < 0.5 ? -1 : 1, sway: rand(0, 6) };
+  const it = { m, x, z, dz, kd, hF: kd.h * rand(0.65, 0.9), flip: Math.random() < 0.5 ? -1 : 1, sway: rand(0, 6) };
   FG.items.push(it); return it;
 }
 function updateFG(dt, cx, camY) {
   if (FG.lastY === null) FG.lastY = camY;
   FG.lagY = clamp(damp(FG.lagY, 0, 2.5, dt) - (camY - FG.lastY) * 0.9, -3, 3); FG.lastY = camY;   // near layer lags vertical moves
-  const tanH = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)), dRef = CAM.z - 10, halfRef = tanH * dRef * camera.aspect;
+  const tanH = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)), dRef = CAM.z * 0.47, halfRef = tanH * dRef * camera.aspect;
   if (FG.nextX < cx - halfRef * 3 || FG.nextX > cx + halfRef * 6) FG.nextX = cx - halfRef;
   while (FG.nextX < cx + halfRef * 1.8) { fgSpawn(FG.nextX); FG.nextX += rand(1.1, 2.6) * halfRef; }
   for (let i = FG.items.length - 1; i >= 0; i--) {
-    const it = FG.items[i], d = CAM.z - it.z, H = it.hF * 2 * tanH * d * (camera.aspect < 1 ? 0.62 : 1), W = H * it.kd.a;
+    const it = FG.items[i]; it.z = CAM.z * (1 - it.dz); const d = CAM.z - it.z, H = it.hF * 2 * tanH * d * (camera.aspect < 1 ? 0.62 : 1), W = H * it.kd.a;
     if (it.x + W < cx - tanH * d * camera.aspect - 2) { FG.group.remove(it.m); it.m.material.dispose(); FG.items.splice(i, 1); continue; }
     const bottom = camera.position.y - d * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2) + 0.1) - H * 0.12;
     it.m.scale.set(W * it.flip, H, 1);
@@ -1695,18 +1804,18 @@ function updateFG(dt, cx, camY) {
 }
 // Motes: warm dust and fireflies scattered through every depth, from behind the houses to right at the lens.
 const MOTES = [];
-for (let i = 0; i < 80; i++) MOTES.push({ x: rand(-40, 60), y: rand(-4, 10), z: i < 14 ? rand(4, 12) : rand(-26, 3), ph: rand(0, 6.3), sp: rand(0.2, 0.7), s: rand(0.18, 0.4) });
+for (let i = 0; i < 80; i++) MOTES.push({ x: rand(-40, 60), y: rand(-4, 10), z: i < 14 ? -rand(0.37, 0.79) : rand(-26, -1.2), ph: rand(0, 6.3), sp: rand(0.2, 0.7), s: rand(0.18, 0.4) });
 function drawMotes(cx, camY, cut) {
   const tanH = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
   for (const m of MOTES) {
-    const d = CAM.z - m.z, half = tanH * d * camera.aspect + 3;
+    const mz = m.z < 0 && m.z > -1 ? CAM.z * (1 + m.z) : m.z, d = CAM.z - mz, half = tanH * d * camera.aspect + 3;
     if (m.x < cx - half) m.x += half * 2; else if (m.x > cx + half) m.x -= half * 2;   // recycle around the camera
     const vh = tanH * d + 2; let y = m.y + camY;
     if (y < camY - vh) m.y += vh * 2; else if (y > camY + vh) m.y -= vh * 2;
     const t = clock * m.sp + m.ph, px = m.x + Math.sin(t * 1.3) * 0.6, py = m.y + camY + Math.sin(t) * 0.5;
-    const near = m.z > 4, fl = 0.5 + 0.5 * Math.sin(clock * 3.1 + m.ph * 7);
+    const near = m.z < 0 && m.z > -1, fl = 0.5 + 0.5 * Math.sin(clock * 3.1 + m.ph * 7);
     const a = (near ? 0.16 : 0.5 * (0.35 + 0.65 * fl)) * (1 - 0.6 * cut);
-    glowSys.push(px, py, m.z, 1, 0.78, 0.45, near ? m.s * 6 : m.s * (0.8 + 0.4 * fl), a);  // near ones blur into bokeh discs
+    glowSys.push(px, py, mz, 1, 0.78, 0.45, near ? m.s * 6 : m.s * (0.8 + 0.4 * fl), a);  // near ones blur into bokeh discs
   }
 }
 
@@ -1771,7 +1880,7 @@ function frame(dt) {
 
 window.__lebon = {
   S, A, get chunks() { return chunks; }, get obstacles() { return obstacles; }, get platforms() { return platforms; },
-  get cables() { return cables; }, get windows() { return windows; }, frame, jump: pressJump, drop: pressDrop, start: startRun
+  get cables() { return cables; }, get audio() { return { state: ac && ac.state, silent: !!silentEl && !silentEl.paused, music: musicOn }; }, get windows() { return windows; }, frame, jump: pressJump, drop: pressDrop, start: startRun
 };
 
 resize();
