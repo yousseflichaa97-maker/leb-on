@@ -561,34 +561,51 @@ function drawPool(P, dt, sys, aMul) {
 // Lat-long (equirectangular) skybox: a real Lebanese dusk panorama around the whole world.
 // The dome follows the camera (infinitely far away), yaws slowly as you travel, and fades in over
 // a procedural dusk sky once the photo has loaded.
-const SKY = { yaw: 0, fade: 0, hor: null, loaded: false };
+const SKY = { yaw: 0, skyYaw: 0, lift: 0, fade: 0, hor: null, loaded: false, n: 0 };
+// skyline of the panorama (v of the ridge per column, 2048 cols packed into bytes 0.40..0.60)
+const SKYLINE = (() => { const b = atob('q6urq6urq6urq6urq6usrKytrq6urq6vr6+wsLCwsLCwsLCwsLCwsLGztLW1tbW1tbW2tra2tre4uLi4ubm5ubq7u7u7u7u7u7u7u7u7u7y+v7+/v7+/v7+/vr6+vr69vLy8vL2+vr6+vr6+vr6+vr6+vr6+vr+/vr6+vr+/v7++vr6+vr6+vr6+vr6+vby8vLy8vLu7u7u7u7u7u7u7urm5ubm5ubm5uru7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u6ubm5ubm5ubm5ubm5ubm5uLi4uLi4uLi4uLi4uLi4uLi4uLi4ubm6u7u7vLy8vLy8vLy9vr6+vr28vLy8vb6+vr6+vr6+vr6+vr6+vr6+vr6+vr6+vr6+vr6+vr6+vr6+vr6+vr28vLy8vb6/vr6+v7+/v7+/v7+/wMDAwMDAwMC/v7++vr68u7u7u7u7vb+/v7+/v7+/v7+/v76+vr6/v7+/v7+/v7+/v7+/v7+/v7+/v76+vr69vLy8u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7y8vb6+vr6+vr6+vr+/wMDAwMDAv7+8u7u7u7u7urm5ubm5ubi3tra2tra2tra2tra1tbW1tbW2t7i4uLi4uLi4uLi3tra2tbW1tLKysrKysrKysbCwsLCwr6+vr6+vr6+vr6+vsLCwsLCwsLCwr6+urq6urq6urKysrKysrKysrKysrKysrKyrqqempqampqampqampqampqaoqKinpqalpaWlpaWlpaSioqKio6Wko6Okpaampqampqampqampqampqampqampqamqq+xuLi4uLi4uLi4uLi4t7a2trSzs7Ozs7KysrKysrGwsLCwsLCvq6CgoKCgoKCgoKCgoKCgoKCgoKGioqOkqaqrq6urq6qpqaalpaWlpaWkoqKioqKioqKfnZybm5uZmZmZmZmZmpubm5ucnJ2dnZ2dnZ2dnZybm5qZmZmZmZmZmJaWlpaUkpKSkpCQkJCQkI+Pj4+Pj4+Pj4+Pj4+OjYyMjIyLioqJiYmJiYmJiYiIiIiIh4aGhoaGhoaGhoaFhYWFhYWFhYWEg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODgn99fX19fX1+gIGCgoKCgoKCg4ODg4ODg4ODg4ODgoKBgH59fHx2c3Nzc3NzdHV3d3d3d3d3d3d3d3d3d3d2dnZ1dXVzcnJycnJyc3Nzc3Nzc3NzcnJxb29vb3BwcHBvb29vb3Bwb29vb25tbW1tbWxsbGxrampqampqampqamprbGxsbG1tbW5vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29wcHBwcXJycnJycnJxcHBwcHBwcHBwcXJycnJycnFwcHBwcHBwb29vbW1tbW1tbW1tbW1sbGxsbGxsbGxsamlpaWlpaWdnZ2dnZ2dmZmZmZWRkZGRkY2NiYmJiYmJiYmJiYmJiYmFgYGBfX11dXV1dXV1cXFxcXFxcXFxcXFxcW1paWlpaWlpaWllZWVlZWVlZWVlYV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dYWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWlpaWlpaWlpaWlpZWVlZWVlZWVlZWVlZWVlZWVlZWVhXV1ZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlVUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUU1NTU1NTU1NTU1NTU1NUVFRUVFRUVFRUVFRUU1NTU1NTU1NTU1RUVFRUVFRUVFNTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTVFRVVlZWVldXV1dXV1dYWVlZWlpaWltdXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV5fX19fX19fX2BgYGBgYWJiYmJiYmJiYmNjZGRkZGRkZGRkZGRlZmZmZmZmZmZmZmZmZmZmZmZnZ2dnZ2ZmZmZnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2doaWlpaWlpaWlqampqampqamxsbGxsbG1tbW1tbW1tb29vb29vb29vb29vcHJycnJycnJycnJzc3Nzc3Nzc3Nzc3Nzc3Nzc3N0dXV1dXV1dXV1dXV1dXV1dXZ2dnZ2d3d3d3d3d3d3d3d3d3d3dnV1dXV1dXV1dXV1dXV1dXZ2d3d3d3d4eXl6enp6ent8fHx9fX19fX5/gICAgICAgICBgoKCgoODg4OEhYWFhYWGhoaHiIiIiImJiYmKi4yMjIyMjI2NjY6Pj4+PkJCQkJCQkJCQkJCQkZKSkpKSkpKSkpKSkZCQkJCQkJCQkJCPj4+NjY2NjY2NjYyMjIyMjIyMjIyMjI6SkpKSk5OTk5OTk5SVlZWVlZaWlpaWlpaWlpaXl5aWlpWVlZWVlZaVk5OUlZWVlZWVlZWVlZaWlpaWlpaWlpaWl5iYmJiYmJiYmJiYmJmZmZmZmZmam5ubm5ubm5ubm5ubm5ycnqCgoKCgoKCho6Ojo6OjpKWlpaampqampqampaWlpaWko6Ojo6OioqKioqKioqKioqKjo6Ojo6Ojo6Ojo6Ojo6Ojo6OkpaWlpqampqampqampqampqampqamp6ioqKmpqamqq6urq6w='), d = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) d[i] = b.charCodeAt(i);
+  const t = new THREE.DataTexture(d, d.length, 1, THREE.LuminanceFormat); t.wrapS = THREE.RepeatWrapping; t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true; return t; })();
 const sky = new THREE.Mesh(new THREE.SphereGeometry(300, 64, 32), new THREE.ShaderMaterial({
   side: THREE.BackSide, depthWrite: false, fog: false,
-  uniforms: { time: U_TIME, cut: { value: 0 }, map: { value: null }, fade: { value: 0 }, yaw: { value: 0 }, pitch: { value: -0.19 } },
+  uniforms: { time: U_TIME, cut: { value: 0 }, map: { value: null }, skyMap: { value: null }, skyl: { value: SKYLINE }, fade: { value: 0 },
+    yaw: { value: 0 }, skyYaw: { value: 0 }, lift: { value: 0 }, pitch: { value: -0.19 } },
   vertexShader: 'varying vec3 vD; void main(){ vD=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
-  fragmentShader: `uniform float time; uniform float cut; uniform sampler2D map; uniform float fade; uniform float yaw; uniform float pitch; varying vec3 vD;
+  fragmentShader: `uniform float time; uniform float cut; uniform sampler2D map; uniform sampler2D skyMap; uniform sampler2D skyl; uniform float fade;
+  uniform float yaw; uniform float skyYaw; uniform float lift; uniform float pitch; varying vec3 vD;
+  vec2 ll(vec3 q, float a){ float c=cos(a), s=sin(a); q=vec3(q.x*c-q.z*s, q.y, q.x*s+q.z*c);
+    return vec2(atan(q.x,-q.z)/6.2831853+.58, asin(clamp(q.y,-1.,1.))/3.14159265+.5); }
   void main(){ vec3 d=normalize(vD); float h=d.y;
     vec3 top=vec3(.10,.09,.32), mid=vec3(.42,.27,.52), hor=vec3(.98,.58,.38);
     vec3 c=mix(hor,mid,smoothstep(-.02,.22,h)); c=mix(c,top,smoothstep(.22,.62,h)); c=mix(c,hor*.6,smoothstep(0.,-.25,h));
     if(fade>0.){
       float cp=cos(pitch), sp=sin(pitch); vec3 q=vec3(d.x, d.y*cp-d.z*sp, d.y*sp+d.z*cp);
-      float cy=cos(yaw), sy=sin(yaw); q=vec3(q.x*cy-q.z*sy, q.y, q.x*sy+q.z*cy);
-      vec2 uv=vec2(atan(q.x,-q.z)/6.2831853+.58, clamp(asin(clamp(q.y,-1.,1.))/3.14159265+.5,.002,.998));
-      vec3 p=texture2D(map,uv).rgb;
-      float l=dot(p,vec3(.299,.587,.114)); p=mix(vec3(l),p,1.08);              // a touch more colour
-      float z=smoothstep(.02,.55,q.y); p=mix(p,p*vec3(.9,.95,1.1),z);            // deeper blue zenith
-      p+=vec3(1.,.6,.35)*.08*exp(-abs(q.y-.01)*40.);                              // warm glow on the horizon line
-      if(q.y>.15){ vec2 g=floor(q.xz/(q.y+.35)*260.); float r=fract(sin(dot(g,vec2(12.9898,78.233)))*43758.5453);
-        p+=vec3(step(.9972,r)*smoothstep(.15,.6,q.y)*(.5+.5*sin(time*2.+r*80.)))*.7; }   // first stars
+      // layer 1 — the sky itself, infinitely far: barely turns
+      vec2 us=ll(q,skyYaw); vec3 p=texture2D(skyMap,vec2(us.x,clamp(us.y,.002,.998))).rgb;
+      float z=smoothstep(.02,.55,q.y); p=mix(p,p*vec3(.9,.95,1.1),z);
+      if(q.y>.15){ float cy=cos(skyYaw), sy=sin(skyYaw); vec3 r3=vec3(q.x*cy-q.z*sy,q.y,q.x*sy+q.z*cy);
+        vec2 g=floor(r3.xz/(r3.y+.35)*260.); float r=fract(sin(dot(g,vec2(12.9898,78.233)))*43758.5453);
+        p+=vec3(step(.9972,r)*smoothstep(.15,.6,q.y)*(.5+.5*sin(time*2.+r*80.)))*.7; }
+      // layer 2 — the hills: slide across the sky as you run, and sink as you climb (nearer ground sinks more)
+      vec2 ul=ll(q,yaw); float sv=texture2D(skyl,vec2(ul.x,.5)).r*.2+.4;
+      float below=clamp((sv-ul.y)/.14,0.,1.);
+      float vl=ul.y+lift*(.55+1.6*below);
+      float la=smoothstep(sv+.0022,sv-.0016,vl);
+      vec3 L=texture2D(map,vec2(ul.x,clamp(vl,.002,.998))).rgb;
+      float dep=clamp((sv-vl)/.05,0.,1.);
+      L=mix(mix(p,vec3(1.,.62,.45),.25),L,.55+.45*dep);                       // aerial haze on the far ridge
+      L+=vec3(1.,.62,.36)*.22*exp(-(sv-vl)*520.)*smoothstep(.0,.004,sv-vl+.004); // sunset rim light on the ridge
+      p=mix(p,L,la);
+      float l=dot(p,vec3(.299,.587,.114)); p=mix(vec3(l),p,1.08);
+      p+=vec3(1.,.6,.35)*.06*exp(-abs(q.y-.01)*40.);
       c=mix(c,p,fade);
     }
     gl_FragColor=vec4(c*(1.-cut*.45),1.); }`
 }));
 sky.renderOrder = -10; scene.add(sky);
+function skyTex(t) { t.wrapS = THREE.RepeatWrapping; t.wrapT = THREE.ClampToEdgeWrapping; t.generateMipmaps = false; t.minFilter = THREE.LinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = ANISO; return t; }
+new THREE.TextureLoader().load('assets/sky_clear.jpg', (t) => { sky.material.uniforms.skyMap.value = skyTex(t); if (++SKY.n === 2) SKY.loaded = true; });
 new THREE.TextureLoader().load('assets/sky.jpg', (t) => {
-  t.wrapS = THREE.RepeatWrapping; t.wrapT = THREE.ClampToEdgeWrapping;
-  t.generateMipmaps = false; t.minFilter = THREE.LinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = ANISO;
-  sky.material.uniforms.map.value = t; SKY.loaded = true;
+  sky.material.uniforms.map.value = skyTex(t); if (++SKY.n === 2) SKY.loaded = true;
   try { // sample the horizon band so fog and ambient light match whichever way the sky is facing
     const c = document.createElement('canvas'); c.width = 256; c.height = 128;
     const g = c.getContext('2d'); g.drawImage(t.image, 0, 0, 256, 128);
@@ -599,11 +616,14 @@ new THREE.TextureLoader().load('assets/sky.jpg', (t) => {
 const FOG_BASE = new THREE.Color(0x6f6a8e), HEMI_BASE = new THREE.Color(0xe6d6e6), _hc = new THREE.Color();
 function updateSky(dt) {
   if (SKY.loaded && SKY.fade < 1) SKY.fade = Math.min(1, SKY.fade + dt / 1.2);
-  sky.material.uniforms.fade.value = easeInOut(SKY.fade);
-  // slow-in/slow-out yaw: drifts on the menu, follows distance while running, eases to a stop when caught
-  const target = !S.started ? 0.06 : S.over ? 0.004 : (S.spd || 0) * 0.0016;
-  SKY.yawV = damp(SKY.yawV || 0, target, 1.5, dt); SKY.yaw += SKY.yawV * dt;
-  sky.material.uniforms.yaw.value = SKY.yaw;
+  const U = sky.material.uniforms;
+  U.fade.value = easeInOut(SKY.fade);
+  // slow-in/slow-out yaw: drifts on the menu, follows distance while running, eases to a stop when caught.
+  // Hills turn at full rate, the sky at a third: the two layers slide past each other (parallax).
+  const target = !S.started ? 0.05 : S.over ? 0.004 : (S.spd || 0) * 0.0022;
+  SKY.yawV = damp(SKY.yawV || 0, target, 1.5, dt); SKY.yaw += SKY.yawV * dt; SKY.skyYaw += SKY.yawV * 0.3 * dt;
+  SKY.lift = damp(SKY.lift, clamp((CAM.y - 5) * 0.0024, -0.01, 0.03), 4, dt);
+  U.yaw.value = SKY.yaw; U.skyYaw.value = SKY.skyYaw; U.lift.value = SKY.lift;
   if (SKY.hor) {
     let u = (SKY.yaw / (Math.PI * 2) + 0.58) % 1; if (u < 0) u += 1;
     const h = SKY.hor[Math.floor(u * 256) % 256];
@@ -1435,6 +1455,7 @@ const _out = { x: 0, y: 0 };
 const cWarm = new THREE.Color(0xffb357);
 function drawFX(dt, rx, ry) {
   glowSys.n = 0; starSys.n = 0; dustSys.n = 0;
+  drawMotes(camera.position.x, camera.position.y, sky.material.uniforms.cut.value);
   const now = S.t, pw = plasma.uniforms.power.value;
   // ball glow
   if (ball.visible) { glowSys.push(rx, ry, 0.1, 0.25, 0.7, 1, 4.2 * ball.scale.x, 0.5 * pw); glowSys.push(rx, ry, 0.2, 0.85, 0.95, 1, 1.5 * ball.scale.x, 0.55 * pw); }
@@ -1546,7 +1567,92 @@ function updateCamera(dt, rx, ry) {
   camera.rotateZ(sh * 0.035 * Math.sin(t * 27));
   sky.position.copy(camera.position);
   street.position.x = cx;
+  updateFG(dt, cx, camera.position.y);
   RIDGES.forEach((r) => { r.m.position.x = r.P * Math.round(cx / r.P); });
+}
+
+
+// ================= Foreground parallax (near, out-of-focus silhouettes) + depth motes =================
+// Dark, softly blurred olive branches, prickly pears and terrace walls pass right in front of the lens:
+// they cross the screen ~2x faster than the street, which sells the depth. Backlit rims catch the sunset.
+function silTex(w, h, draw) {
+  return canvasTex(w, h, (g) => {
+    const c = document.createElement('canvas'); c.width = w; c.height = h; const k = c.getContext('2d');
+    k.fillStyle = '#150e20'; k.strokeStyle = '#150e20'; draw(k, w, h);
+    k.globalCompositeOperation = 'source-atop';                       // warm rim from the sunset behind
+    const gr = k.createLinearGradient(0, 0, 0, h * 0.5); gr.addColorStop(0, 'rgba(255,150,95,0.55)'); gr.addColorStop(0.25, 'rgba(255,130,90,0.12)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+    k.fillStyle = gr; k.fillRect(0, 0, w, h);
+    g.shadowColor = '#000'; g.shadowBlur = 9; g.shadowOffsetX = w * 2;         // blur via shadow (works on every browser)
+    g.drawImage(c, -w * 2, 0); g.shadowBlur = 0; g.shadowOffsetX = 0; g.globalAlpha = 0.85; g.drawImage(c, 0, 0);
+  });
+}
+const FG_TEX = [
+  silTex(512, 256, (k, w, h) => { // olive branch
+    k.lineCap = 'round'; k.lineWidth = 16; k.beginPath(); k.moveTo(0, h); k.quadraticCurveTo(w * 0.25, h * 0.55, w * 0.62, h * 0.42); k.stroke();
+    k.lineWidth = 7; k.beginPath(); k.moveTo(w * 0.3, h * 0.62); k.quadraticCurveTo(w * 0.42, h * 0.3, w * 0.55, h * 0.18); k.stroke();
+    k.beginPath(); k.moveTo(w * 0.5, h * 0.46); k.quadraticCurveTo(w * 0.75, h * 0.5, w * 0.92, h * 0.34); k.stroke();
+    for (let i = 0; i < 170; i++) {
+      const t = Math.random(), br = Math.random();
+      const x = br < 0.45 ? w * (0.15 + 0.5 * t) : br < 0.75 ? w * (0.3 + 0.25 * t) : w * (0.5 + 0.42 * t);
+      const y = br < 0.45 ? h * (0.75 - 0.35 * t) : br < 0.75 ? h * (0.62 - 0.44 * t) : h * (0.46 - 0.12 * t);
+      k.save(); k.translate(x + rand(-26, 26), y + rand(-22, 22)); k.rotate(rand(-1.2, 1.2)); k.beginPath(); k.ellipse(0, 0, rand(10, 16), rand(3, 4.5), 0, 0, 7); k.fill(); k.restore();
+    }
+  }),
+  silTex(256, 256, (k, w, h) => { // prickly pear (subbayr)
+    const pad = (x, y, rx, ry, a, d) => { k.save(); k.translate(x, y); k.rotate(a); k.beginPath(); k.ellipse(0, 0, rx, ry, 0, 0, 7); k.fill(); k.restore();
+      if (d > 0) for (let i = 0; i < 2; i++) { const b = a + rand(-0.8, 0.8); pad(x + Math.sin(b) * ry * 1.5, y - Math.cos(b) * ry * 1.5, rx * 0.85, ry * 0.85, b, d - 1); } };
+    pad(w * 0.5, h * 0.82, 30, 44, 0, 3);
+    k.fillRect(w * 0.15, h * 0.9, w * 0.7, h * 0.1);
+  }),
+  silTex(512, 160, (k, w, h) => { // dry-stone terrace wall with grass tufts
+    k.beginPath(); k.moveTo(0, h);
+    for (let x = 0; x <= w; x += 22) k.lineTo(x, h * 0.48 + Math.sin(x * 0.05) * 5 + rand(-4, 4));
+    k.lineTo(w, h); k.fill();
+    k.lineWidth = 2.2; k.lineCap = 'round';
+    for (let i = 0; i < 46; i++) { const x = rand(0, w), y = h * 0.5; for (let j = 0; j < 5; j++) { k.beginPath(); k.moveTo(x, y); k.quadraticCurveTo(x + rand(-6, 6), y - 14, x + rand(-14, 14), y - rand(14, 34)); k.stroke(); } }
+  }),
+];
+const FG_KIND = [{ t: 0, a: 2, h: 0.5 }, { t: 0, a: 2, h: 0.42 }, { t: 1, a: 1, h: 0.36 }, { t: 2, a: 3.2, h: 0.24 }];
+const FG = { items: [], nextX: -1e9, lagY: 0, lastY: null, group: new THREE.Group() };
+scene.add(FG.group);
+function fgSpawn(x) {
+  const kd = pick(FG_KIND), z = rand(8.5, 11.5);
+  const mat = new THREE.MeshBasicMaterial({ map: FG_TEX[kd.t], transparent: true, depthWrite: false, depthTest: false, fog: false, opacity: rand(0.85, 1) });
+  const m = new THREE.Mesh(GEO.plane || (GEO.plane = new THREE.PlaneGeometry(1, 1)), mat);
+  m.renderOrder = 30; FG.group.add(m);
+  const it = { m, x, z, kd, hF: kd.h * rand(0.8, 1.15), flip: Math.random() < 0.5 ? -1 : 1, sway: rand(0, 6) };
+  FG.items.push(it); return it;
+}
+function updateFG(dt, cx, camY) {
+  if (FG.lastY === null) FG.lastY = camY;
+  FG.lagY = clamp(damp(FG.lagY, 0, 2.5, dt) - (camY - FG.lastY) * 0.9, -3, 3); FG.lastY = camY;   // near layer lags vertical moves
+  const tanH = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)), dRef = CAM.z - 10, halfRef = tanH * dRef * camera.aspect;
+  if (FG.nextX < cx - halfRef * 3 || FG.nextX > cx + halfRef * 6) FG.nextX = cx - halfRef;
+  while (FG.nextX < cx + halfRef * 1.8) { fgSpawn(FG.nextX); FG.nextX += rand(1.1, 2.6) * halfRef; }
+  for (let i = FG.items.length - 1; i >= 0; i--) {
+    const it = FG.items[i], d = CAM.z - it.z, H = it.hF * 2 * tanH * d * (camera.aspect < 1 ? 0.62 : 1), W = H * it.kd.a;
+    if (it.x + W < cx - tanH * d * camera.aspect - 2) { FG.group.remove(it.m); it.m.material.dispose(); FG.items.splice(i, 1); continue; }
+    const bottom = camera.position.y - d * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2) + 0.1) - H * 0.12;
+    it.m.scale.set(W * it.flip, H, 1);
+    it.m.position.set(it.x, bottom + H / 2 + FG.lagY, it.z);
+    it.m.rotation.z = it.kd.t === 0 ? Math.sin(clock * 0.9 + it.sway) * 0.025 : 0;      // branches breathe in the breeze
+  }
+}
+// Motes: warm dust and fireflies scattered through every depth, from behind the houses to right at the lens.
+const MOTES = [];
+for (let i = 0; i < 80; i++) MOTES.push({ x: rand(-40, 60), y: rand(-4, 10), z: i < 14 ? rand(4, 12) : rand(-26, 3), ph: rand(0, 6.3), sp: rand(0.2, 0.7), s: rand(0.18, 0.4) });
+function drawMotes(cx, camY, cut) {
+  const tanH = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  for (const m of MOTES) {
+    const d = CAM.z - m.z, half = tanH * d * camera.aspect + 3;
+    if (m.x < cx - half) m.x += half * 2; else if (m.x > cx + half) m.x -= half * 2;   // recycle around the camera
+    const vh = tanH * d + 2; let y = m.y + camY;
+    if (y < camY - vh) m.y += vh * 2; else if (y > camY + vh) m.y -= vh * 2;
+    const t = clock * m.sp + m.ph, px = m.x + Math.sin(t * 1.3) * 0.6, py = m.y + camY + Math.sin(t) * 0.5;
+    const near = m.z > 4, fl = 0.5 + 0.5 * Math.sin(clock * 3.1 + m.ph * 7);
+    const a = (near ? 0.16 : 0.5 * (0.35 + 0.65 * fl)) * (1 - 0.6 * cut);
+    glowSys.push(px, py, m.z, 1, 0.78, 0.45, near ? m.s * 6 : m.s * (0.8 + 0.4 * fl), a);  // near ones blur into bokeh discs
+  }
 }
 
 // ================= Loop =================
